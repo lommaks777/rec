@@ -1,0 +1,657 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Запись">
+<title>Запись с агентом</title>
+<style>
+  :root {
+    --bg: #000; --fg: #fff; --muted: #a1a1aa; --panel: rgba(20,20,24,.78);
+    --ok: #22c55e; --warn: #f59e0b; --bad: #ef4444; --accent: #3b82f6;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
+    font: 16px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
+  body { overflow: hidden; }
+  #preview { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #111; }
+  #preview.mirror { transform: scaleX(-1); }
+  .top { position: fixed; left: 0; right: 0; top: 0; padding: calc(env(safe-area-inset-top) + 8px) 16px 8px;
+    display: flex; flex-direction: column; gap: 6px; background: linear-gradient(#000c, #0000); }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pill { background: var(--panel); border-radius: 999px; padding: 5px 11px; font-size: 14px;
+    display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+  .dot.rec { background: var(--bad); animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: .25; } }
+  #meter { width: 70px; height: 6px; border-radius: 3px; background: #ffffff33; overflow: hidden; }
+  #meterBar { height: 100%; width: 0; background: var(--ok); transition: width .08s; }
+  #timer { font-variant-numeric: tabular-nums; font-weight: 600; }
+  #say { position: fixed; left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom) + 150px);
+    background: var(--panel); border-radius: 14px; padding: 10px 12px; font-size: 15px; display: none; }
+  #say b { color: var(--muted); font-weight: 500; }
+  .bottom { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 16px calc(env(safe-area-inset-bottom) + 14px);
+    background: linear-gradient(#0000, #000d); display: flex; flex-direction: column; gap: 10px; }
+  .opts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  select, .chip { background: var(--panel); color: var(--fg); border: 1px solid #ffffff2a; border-radius: 10px;
+    padding: 8px 10px; font-size: 14px; min-height: 38px; }
+  select { flex: 1 1 180px; min-width: 0; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; }
+  .chip input { width: 18px; height: 18px; margin: 0; }
+  button { font: inherit; border: 0; border-radius: 14px; padding: 14px 16px; font-weight: 600; color: #fff; cursor: pointer; }
+  button:disabled { opacity: .45; }
+  #main { background: var(--bad); font-size: 18px; min-height: 56px; }
+  #main.prep { background: var(--accent); }
+  #main.stop { background: #fff; color: #000; }
+  .sec { background: #ffffff22; }
+  #done { position: fixed; inset: 0; background: #000e; display: none; flex-direction: column; gap: 12px;
+    padding: calc(env(safe-area-inset-top) + 20px) 16px calc(env(safe-area-inset-bottom) + 20px); overflow: auto; }
+  #done video { width: 100%; max-height: 50vh; border-radius: 12px; background: #111; }
+  #done h2 { margin: 0; font-size: 20px; }
+  .note { color: var(--muted); font-size: 13px; }
+  #log { position: fixed; left: 16px; right: 16px; top: calc(env(safe-area-inset-top) + 96px); max-height: 30vh; overflow: auto;
+    font: 11px/1.3 ui-monospace, Menlo, monospace; color: #d4d4d8; background: #000b; border-radius: 8px; padding: 6px 8px; display: none; }
+  #saved { display: flex; flex-direction: column; gap: 8px; }
+  .savedItem { display: flex; gap: 8px; align-items: center; background: #ffffff14; border-radius: 12px; padding: 8px 10px; }
+  .savedItem span { flex: 1; font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .savedItem button { padding: 8px 10px; font-size: 14px; border-radius: 10px; }
+</style>
+</head>
+<body>
+<video id="preview" playsinline muted autoplay></video>
+
+<div class="top">
+  <div class="row">
+    <span class="pill"><span id="recDot" class="dot"></span><span id="timer">00:00</span></span>
+    <span class="pill"><span id="agentDot" class="dot"></span><span id="agentText">Агент: выключен</span></span>
+  </div>
+  <div class="row">
+    <span class="pill" style="min-width:0"><span id="micDot" class="dot"></span><span id="micText" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Микрофон: —</span><span id="meter"><span id="meterBar"></span></span></span>
+  </div>
+</div>
+
+<div id="log"></div>
+<div id="say"></div>
+
+<div class="bottom">
+  <div class="opts" id="opts" style="display:none">
+    <select id="micSel" aria-label="Микрофон"></select>
+    <button class="sec chip" id="camBtn" type="button">Камера: фронт</button>
+    <label class="chip"><input type="checkbox" id="agentOn" checked> Агент</label>
+  </div>
+  <button id="main" class="prep" type="button">Подготовить камеру и микрофон</button>
+  <div class="row" style="justify-content:space-between">
+    <span class="note" id="hint">Подключите приёмник Hollyland и AirPods, потом нажмите кнопку.</span>
+    <span>
+      <button class="sec chip" id="savedBtn" type="button" style="padding:4px 8px;min-height:0;font-size:12px;display:none">записи</button>
+      <button class="sec chip" id="logBtn" type="button" style="padding:4px 8px;min-height:0;font-size:12px">журнал</button>
+    </span>
+  </div>
+</div>
+
+<form id="lock" style="position:fixed;inset:0;z-index:10;background:#000;display:none;flex-direction:column;gap:12px;justify-content:center;padding:0 16px">
+  <h2 style="margin:0;font-size:20px">Запись с агентом</h2>
+  <input id="pass" type="password" autocomplete="current-password" placeholder="Пароль" style="font:inherit;font-size:18px;padding:14px;border-radius:12px;border:1px solid #ffffff3a;background:#18181b;color:#fff">
+  <button id="passBtn" type="submit" style="background:var(--accent)">Войти</button>
+  <div class="note" id="passMsg">Пароль спросит один раз — потом телефон его запомнит.</div>
+</form>
+
+<div id="done">
+  <h2>Запись готова</h2>
+  <video id="playback" playsinline controls></video>
+  <div class="note" id="doneInfo"></div>
+  <button id="shareBtn" type="button" style="background:var(--accent)">Сохранить в Фото</button>
+  <div class="note">Откроется меню «Поделиться» — выберите «Сохранить видео».</div>
+  <button id="againBtn" class="sec" type="button">Новая запись</button>
+  <h2 style="margin-top:10px;font-size:16px">Записи на этом телефоне (внутри страницы)</h2>
+  <div class="note">Остаются, даже если страница закрылась во время записи. После сохранения в Фото — удалите, чтобы не занимали место.</div>
+  <div id="saved"></div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  // ID агента зашифрован паролем (PBKDF2 + AES-GCM); перешифровать — set-password.mjs рядом
+  const AGENT_ENC = {"salt":"+2Gyzt8cVRggd9mn3mS/3w==","iv":"uz+rBW7ar0a2CQ7W","ct":"VLm0qbLksANO3cgWhYaHV3VeZ00r5sMEDtK98qazQ+NT51RmtgQTi5qaC8Iq/mwXhQ8="};
+  let WS_URL = '';
+  const b64d = (s) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  async function unlock(pass) {
+    const key = await crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt: b64d(AGENT_ENC.salt), iterations: 600000, hash: 'SHA-256' },
+      await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']),
+      { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    const id = new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64d(AGENT_ENC.iv) }, key, b64d(AGENT_ENC.ct)));
+    if (!/^agent_\w+$/.test(id)) throw new Error('bad');
+    WS_URL = 'wss://api.elevenlabs.io/v1/convai/conversation?agent_id=' + id;
+  }
+  const VIDEO_BPS = 6_000_000;     // ~2,7 ГБ на 60 мин
+  const AUDIO_BPS = 160_000;
+
+  const $ = (id) => document.getElementById(id);
+  const ui = {
+    preview: $('preview'), main: $('main'), opts: $('opts'), micSel: $('micSel'), camBtn: $('camBtn'),
+    agentOn: $('agentOn'), micText: $('micText'), micDot: $('micDot'), meterBar: $('meterBar'),
+    agentText: $('agentText'), agentDot: $('agentDot'), recDot: $('recDot'), timer: $('timer'),
+    say: $('say'), hint: $('hint'), log: $('log'), logBtn: $('logBtn'), done: $('done'),
+    playback: $('playback'), doneInfo: $('doneInfo'), shareBtn: $('shareBtn'), againBtn: $('againBtn'), saved: $('saved'),
+  };
+
+  // ---------- журнал ----------
+  const logLines = [];
+  function log(...a) {
+    const s = new Date().toTimeString().slice(0, 8) + ' ' + a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ');
+    logLines.push(s); if (logLines.length > 200) logLines.shift();
+    ui.log.textContent = logLines.join('\n'); ui.log.scrollTop = 1e9;
+    console.log(s);
+  }
+  ui.logBtn.onclick = () => { ui.log.style.display = ui.log.style.display === 'block' ? 'none' : 'block'; };
+  window.addEventListener('error', e => log('ОШИБКА', e.message));
+  window.addEventListener('unhandledrejection', e => log('ОШИБКА', String(e.reason && e.reason.message || e.reason)));
+
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+  };
+
+  // ---------- состояние ----------
+  let stream = null;          // видео + звук для записи
+  let facing = store.get('facing') || 'user';
+  let ctx = null, micNode = null, analyser = null, workletNode = null, workletReady = false;
+  let recorder = null, recStart = 0, timerId = 0, wakeLock = null;
+  let sink = null;            // куда пишутся куски видео
+  let ws = null, agentFmtRate = 16000, playHead = 0;
+  const playing = new Set();
+  let lastFile = null;
+
+  ui.preview.classList.toggle('mirror', facing === 'user');
+  ui.camBtn.textContent = facing === 'user' ? 'Камера: фронт' : 'Камера: основная';
+
+  // ---------- микрофон и камера ----------
+  const BAD_MIC = /airpods|beats|headset|hands-?free|iphone|ipad|встроен|built-?in/i;
+
+  async function openStream(audioId) {
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    const audio = {
+      echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+      channelCount: 1,
+    };
+    if (audioId) audio.deviceId = { exact: audioId };
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio,
+      video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
+    });
+    ui.preview.srcObject = stream;
+    const at = stream.getAudioTracks()[0];
+    const vt = stream.getVideoTracks()[0];
+    const vs = vt.getSettings();
+    log('камера', vt.label, vs.width + 'x' + vs.height, (vs.frameRate || '') + 'fps');
+    log('микрофон', at.label, JSON.stringify(at.getSettings()));
+    at.onended = () => { log('микрофон отключился'); showMic(); };
+    at.onmute = () => log('микрофон: mute (iOS забрал звук)');
+    at.onunmute = () => log('микрофон: unmute');
+    showMic();
+    connectMicToAudio();
+  }
+
+  function showMic() {
+    const at = stream && stream.getAudioTracks()[0];
+    if (!at || at.readyState !== 'live') { ui.micText.textContent = 'Микрофон: нет'; ui.micDot.className = 'dot bad'; return; }
+    const bad = BAD_MIC.test(at.label);
+    ui.micText.textContent = 'Микрофон: ' + (at.label || 'без имени') + (bad ? ' — не петличка!' : '');
+    ui.micDot.className = 'dot ' + (bad ? 'warn' : 'ok');
+  }
+
+  async function listMics() {
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput');
+    log('микрофоны:', devs.map(d => d.label || d.deviceId.slice(0, 6)).join(' | '));
+    const cur = stream && stream.getAudioTracks()[0] && stream.getAudioTracks()[0].getSettings().deviceId;
+    ui.micSel.innerHTML = '';
+    for (const d of devs) {
+      const o = document.createElement('option');
+      o.value = d.deviceId; o.textContent = d.label || ('Микрофон ' + d.deviceId.slice(0, 6));
+      if (d.deviceId === cur) o.selected = true;
+      ui.micSel.appendChild(o);
+    }
+    return devs;
+  }
+
+  function pickLav(devs) {
+    const saved = store.get('mic');
+    const savedDev = devs.find(d => d.deviceId === saved);
+    if (savedDev && !BAD_MIC.test(savedDev.label)) return savedDev;
+    return devs.find(d => /hollyland|lark|usb|wireless|rode|dji/i.test(d.label))
+        || devs.find(d => d.label && !BAD_MIC.test(d.label) && d.deviceId !== 'default')
+        || null;
+  }
+
+  ui.micSel.onchange = async () => {
+    store.set('mic', ui.micSel.value);
+    try { await openStream(ui.micSel.value); } catch (e) { log('не удалось включить микрофон', e.name, e.message); }
+  };
+
+  ui.camBtn.onclick = async () => {
+    if (recorder) return;
+    facing = facing === 'user' ? 'environment' : 'user';
+    store.set('facing', facing);
+    ui.camBtn.textContent = facing === 'user' ? 'Камера: фронт' : 'Камера: основная';
+    ui.preview.classList.toggle('mirror', facing === 'user');
+    try { await openStream(ui.micSel.value || undefined); } catch (e) { log('камера', e.name, e.message); }
+  };
+
+  // ---------- звук: индикатор, отправка агенту, голос агента ----------
+  const WORKLET = `
+    class Pcm16k extends AudioWorkletProcessor {
+      constructor() { super(); this.ratio = sampleRate / 16000; this.pos = 0; this.buf = new Int16Array(1600); this.n = 0; this.prev = 0; this.on = false;
+        this.port.onmessage = (e) => { this.on = !!e.data.on; }; }
+      process(inputs) {
+        const ch = inputs[0] && inputs[0][0];
+        if (!ch) return true;
+        if (!this.on) { this.prev = ch[ch.length - 1]; this.pos = 0; return true; }
+        // линейная интерполяция до 16 кГц
+        let p = this.pos;
+        while (p < ch.length) {
+          const i = Math.floor(p), f = p - i;
+          const a = i === 0 ? this.prev : ch[i - 1], b = ch[i];
+          let v = a + (b - a) * f;
+          v = Math.max(-1, Math.min(1, v));
+          this.buf[this.n++] = v < 0 ? v * 0x8000 : v * 0x7fff;
+          if (this.n === this.buf.length) { this.port.postMessage(this.buf.buffer, [this.buf.buffer]); this.buf = new Int16Array(1600); this.n = 0; }
+          p += this.ratio;
+        }
+        this.pos = p - ch.length; this.prev = ch[ch.length - 1];
+        return true;
+      }
+    }
+    registerProcessor('pcm16k', Pcm16k);`;
+
+  async function ensureAudio() {
+    if (!ctx) {
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      ctx.resume().catch(() => {});   // сразу, пока идёт нажатие
+      log('звук: частота', ctx.sampleRate);
+      try {
+        const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
+        await ctx.audioWorklet.addModule(url);
+        workletReady = true;
+      } catch (e) { log('worklet не загрузился', e.message); }
+      ctx.onstatechange = () => log('звук:', ctx.state);
+      meterLoop();
+    }
+    if (ctx.state !== 'running') { try { await ctx.resume(); } catch {} }
+  }
+
+  function connectMicToAudio() {
+    if (!ctx || !stream) return;
+    if (micNode) { try { micNode.disconnect(); } catch {} }
+    micNode = ctx.createMediaStreamSource(new MediaStream(stream.getAudioTracks()));
+    if (!analyser) { analyser = ctx.createAnalyser(); analyser.fftSize = 1024; }
+    micNode.connect(analyser);
+    if (workletReady) {
+      if (!workletNode) {
+        workletNode = new AudioWorkletNode(ctx, 'pcm16k', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+        workletNode.port.onmessage = (e) => sendPcm(e.data);
+        // выход worklet в тишину — иначе Safari может не вызывать process()
+        const mute = ctx.createGain(); mute.gain.value = 0; workletNode.connect(mute).connect(ctx.destination);
+      }
+      micNode.connect(workletNode);
+    }
+  }
+
+  function meterLoop() {
+    const data = new Float32Array(1024);
+    const tick = () => {
+      if (analyser) {
+        analyser.getFloatTimeDomainData(data);
+        let s = 0; for (let i = 0; i < data.length; i++) s += data[i] * data[i];
+        const db = 20 * Math.log10(Math.sqrt(s / data.length) + 1e-9);
+        const w = Math.max(0, Math.min(100, (db + 60) / 60 * 100));
+        ui.meterBar.style.width = w + '%';
+        ui.meterBar.style.background = db > -3 ? 'var(--bad)' : 'var(--ok)';
+      }
+      requestAnimationFrame(tick);
+    };
+    tick();
+  }
+
+  function b64FromBuf(buf) {
+    const u = new Uint8Array(buf); let s = '';
+    for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+
+  function sendPcm(buf) {
+    if (ws && ws.readyState === 1 && ws._ready) ws.send(JSON.stringify({ user_audio_chunk: b64FromBuf(buf) }));
+  }
+
+  function playPcm(b64) {
+    const bin = atob(b64); const n = bin.length >> 1;
+    const f = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8);
+      if (v >= 0x8000) v -= 0x10000;
+      f[i] = v / 0x8000;
+    }
+    const ab = ctx.createBuffer(1, n, agentFmtRate);
+    ab.copyToChannel(f, 0);
+    const src = ctx.createBufferSource(); src.buffer = ab; src.connect(ctx.destination);
+    const at = Math.max(ctx.currentTime + 0.03, playHead);
+    src.start(at); playHead = at + ab.duration;
+    playing.add(src); src.onended = () => playing.delete(src);
+  }
+
+  function stopAgentVoice() {
+    for (const s of playing) { try { s.stop(); } catch {} }
+    playing.clear(); playHead = 0;
+  }
+
+  // ---------- агент ElevenLabs ----------
+  function setAgent(text, cls) { ui.agentText.textContent = 'Агент: ' + text; ui.agentDot.className = 'dot ' + (cls || ''); }
+
+  function startAgent() {
+    setAgent('подключаюсь…', 'warn');
+    ws = new WebSocket(WS_URL);
+    ws._ready = false;
+    ws.onopen = () => { ws.send(JSON.stringify({ type: 'conversation_initiation_client_data' })); };
+    ws.onmessage = (ev) => {
+      let m; try { m = JSON.parse(ev.data); } catch { return; }
+      switch (m.type) {
+        case 'conversation_initiation_metadata': {
+          const md = m.conversation_initiation_metadata_event || {};
+          const fmt = md.agent_output_audio_format || 'pcm_16000';
+          const r = parseInt(String(fmt).split('_')[1], 10); if (r) agentFmtRate = r;
+          log('агент подключён', md.conversation_id, 'голос', fmt, 'вход', md.user_input_audio_format);
+          if (md.user_input_audio_format && md.user_input_audio_format !== 'pcm_16000') log('ВНИМАНИЕ: агент ждёт', md.user_input_audio_format);
+          ws._ready = true; workletNode && workletNode.port.postMessage({ on: true });
+          setAgent('на связи', 'ok');
+          break;
+        }
+        case 'audio': {
+          const a = m.audio_event; if (a && a.audio_base_64) playPcm(a.audio_base_64);
+          break;
+        }
+        case 'agent_response': {
+          const t = m.agent_response_event && m.agent_response_event.agent_response;
+          if (t) { ui.say.innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Агент: '; ui.say.append(b, document.createTextNode(t)); ui.say.style.display = 'block'; }
+          break;
+        }
+        case 'user_transcript': {
+          const t = m.user_transcription_event && m.user_transcription_event.user_transcript;
+          if (t) log('вы:', t.slice(0, 120));
+          break;
+        }
+        case 'interruption': stopAgentVoice(); break;
+        case 'ping': {
+          const p = m.ping_event || {};
+          const pong = () => ws && ws.readyState === 1 && ws.send(JSON.stringify({ type: 'pong', event_id: p.event_id }));
+          if (p.ping_ms) setTimeout(pong, p.ping_ms); else pong();
+          break;
+        }
+        default: break;
+      }
+    };
+    ws.onerror = () => log('агент: ошибка соединения');
+    ws.onclose = (e) => {
+      log('агент отключился', e.code, e.reason || '');
+      workletNode && workletNode.port.postMessage({ on: false });
+      if (recorder) setAgent(e.code === 1000 ? 'закончил разговор' : 'связь потеряна', e.code === 1000 ? '' : 'bad');
+      ws = null;
+    };
+  }
+
+  function stopAgent() {
+    workletNode && workletNode.port.postMessage({ on: false });
+    if (ws) { try { ws.close(1000); } catch {} ws = null; }
+    stopAgentVoice();
+    setAgent(ui.agentOn.checked ? 'ждёт записи' : 'выключен', '');
+  }
+
+  // ---------- хранение записи (на диск страницы, не в память) ----------
+  const WORKER = `
+    let h = null, off = 0;
+    onmessage = async (e) => {
+      const d = e.data;
+      try {
+        if (d.cmd === 'open') {
+          const root = await navigator.storage.getDirectory();
+          const fh = await root.getFileHandle(d.name, { create: true });
+          h = await fh.createSyncAccessHandle(); h.truncate(0); off = 0;
+          postMessage({ ok: 'open' });
+        } else if (d.cmd === 'write') {
+          off += h.write(new Uint8Array(d.buf), { at: off });
+          if ((d.flush)) h.flush();
+          postMessage({ ok: 'write', size: off });
+        } else if (d.cmd === 'close') {
+          h.flush(); h.close(); h = null;
+          postMessage({ ok: 'close', size: off });
+        }
+      } catch (err) { postMessage({ err: String(err && err.message || err) }); }
+    };`;
+
+  function makeDiskSink(name) {
+    return new Promise((resolve) => {
+      let w;
+      try { w = new Worker(URL.createObjectURL(new Blob([WORKER], { type: 'application/javascript' }))); }
+      catch (e) { log('диск недоступен', e.message); return resolve(null); }
+      let waiters = [];
+      w.onmessage = (e) => {
+        if (e.data.err) log('диск:', e.data.err);
+        const f = waiters.shift(); f && f(e.data);
+      };
+      const call = (msg, transfer) => new Promise(r => { waiters.push(r); w.postMessage(msg, transfer || []); });
+      let chain = Promise.resolve(); let size = 0; let broken = false; let n = 0;
+      call({ cmd: 'open', name }).then(r => {
+        if (!r || r.err) { w.terminate(); return resolve(null); }
+        resolve({
+          kind: 'disk', name,
+          write(blob) {
+            chain = chain.then(async () => {
+              if (broken) return;
+              const buf = await blob.arrayBuffer();
+              const res = await call({ cmd: 'write', buf, flush: (++n % 10) === 0 }, [buf]);
+              if (res.err) broken = true; else size = res.size;
+            });
+          },
+          get size() { return size; },
+          async finish(type) {
+            await chain; await call({ cmd: 'close' }); w.terminate();
+            if (broken) throw new Error('запись на диск сломалась');
+            const root = await navigator.storage.getDirectory();
+            const f = await (await root.getFileHandle(name)).getFile();
+            return new File([f], name, { type });
+          },
+        });
+      });
+    });
+  }
+
+  function makeMemSink(name) {
+    const parts = []; let size = 0;
+    return {
+      kind: 'memory', name,
+      write(blob) { parts.push(blob); size += blob.size; },
+      get size() { return size; },
+      async finish(type) { return new File(parts, name, { type }); },
+    };
+  }
+
+  function pickMime() {
+    const c = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'];
+    for (const t of c) { try { if (window.MediaRecorder && MediaRecorder.isTypeSupported(t)) return t; } catch {} }
+    return '';
+  }
+
+  // ---------- запись ----------
+  function fmtTime(ms) { const s = Math.floor(ms / 1000); const m = Math.floor(s / 60); const h = Math.floor(m / 60);
+    return (h ? h + ':' : '') + String(m % 60).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); }
+
+  async function startRec() {
+    await ensureAudio();
+    const at = stream.getAudioTracks()[0];
+    if (!at || at.readyState !== 'live') { alert('Микрофон не работает. Выберите его в списке ещё раз.'); return; }
+    if (BAD_MIC.test(at.label) && !confirm('Сейчас пишет «' + at.label + '», а не петличка. Всё равно начать?')) return;
+
+    const mime = pickMime();
+    const ext = mime.includes('webm') ? 'webm' : 'mp4';
+    const d = new Date();
+    const name = 'rec-' + d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') + '-' +
+      String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0') + String(d.getSeconds()).padStart(2, '0') + '.' + ext;
+    try { navigator.storage && navigator.storage.persist && await navigator.storage.persist(); } catch {}
+    sink = await makeDiskSink(name) || makeMemSink(name);
+    log('запись в', sink.kind, name, mime || '(формат по умолчанию)');
+
+    const recStream = new MediaStream([...stream.getVideoTracks(), ...stream.getAudioTracks()]);
+    recorder = new MediaRecorder(recStream, { mimeType: mime || undefined, videoBitsPerSecond: VIDEO_BPS, audioBitsPerSecond: AUDIO_BPS });
+    recorder._mime = recorder.mimeType || mime || 'video/mp4';
+    recorder.ondataavailable = (e) => { if (e.data && e.data.size) sink.write(e.data); };
+    recorder.onerror = (e) => log('ошибка записи', e.error && e.error.message);
+    recorder.onstop = finishRec;
+    recorder.start(2000);
+    recStart = Date.now();
+    timerId = setInterval(() => {
+      ui.timer.textContent = fmtTime(Date.now() - recStart);
+    }, 500);
+    ui.recDot.className = 'dot rec';
+    ui.main.textContent = 'Стоп'; ui.main.className = 'stop';
+    ui.opts.style.display = 'none';
+    ui.hint.textContent = 'Не блокируйте экран и не сворачивайте Safari — запись остановится.';
+    try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) { log('экран может погаснуть:', e.message || e); }
+
+    if (ui.agentOn.checked) startAgent(); else setAgent('выключен', '');
+  }
+
+  function stopRec() {
+    if (!recorder) return;
+    stopAgent();
+    try { recorder.stop(); } catch (e) { log(e.message); finishRec(); }
+  }
+
+  async function finishRec() {
+    clearInterval(timerId);
+    const r = recorder; recorder = null;
+    ui.recDot.className = 'dot';
+    try { wakeLock && await wakeLock.release(); } catch {} wakeLock = null;
+    ui.main.disabled = true; ui.main.textContent = 'Сохраняю…';
+    try {
+      lastFile = await sink.finish(r ? r._mime.split(';')[0] : 'video/mp4');
+      log('готово', lastFile.name, (lastFile.size / 1e6).toFixed(1) + ' МБ');
+      ui.playback.src = URL.createObjectURL(lastFile);
+      ui.doneInfo.textContent = lastFile.name + ' · ' + fmtTime(Date.now() - recStart) + ' · ' + (lastFile.size / 1e6).toFixed(0) + ' МБ';
+      await renderSaved();
+      showDone(true);
+      ui.savedBtn.style.display = '';
+    } catch (e) { log('не удалось собрать файл', e.message); alert('Не удалось собрать файл: ' + e.message); }
+    ui.main.disabled = false; ui.main.textContent = 'Начать запись'; ui.main.className = '';
+    ui.opts.style.display = 'flex';
+    ui.hint.textContent = 'Агент заговорит, как только начнётся запись.';
+  }
+
+  async function shareFile(file) {
+    const data = { files: [file] };
+    if (navigator.canShare && navigator.canShare(data)) {
+      try { await navigator.share(data); return; }
+      catch (e) { if (e.name === 'AbortError') return; log('поделиться не вышло', e.name, e.message); }
+    }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+
+  ui.shareBtn.onclick = () => lastFile && shareFile(lastFile);
+  ui.againBtn.onclick = () => { ui.done.style.display = 'none'; ui.playback.removeAttribute('src'); ui.playback.load(); ui.timer.textContent = '00:00'; ui.say.style.display = 'none'; };
+
+  async function renderSaved() {
+    ui.saved.innerHTML = '';
+    let root; try { root = await navigator.storage.getDirectory(); } catch { return; }
+    const items = [];
+    try { for await (const [name, h] of root.entries()) if (h.kind === 'file' && /^rec-/.test(name)) items.push({ name, h }); } catch { return; }
+    items.sort((a, b) => b.name.localeCompare(a.name));
+    for (const it of items) {
+      const f = await it.h.getFile();
+      const row = document.createElement('div'); row.className = 'savedItem';
+      const label = document.createElement('span'); label.textContent = it.name + ' · ' + (f.size / 1e6).toFixed(0) + ' МБ';
+      const sv = document.createElement('button'); sv.style.background = 'var(--accent)'; sv.textContent = 'В Фото';
+      const ready = new File([f], it.name, { type: it.name.endsWith('webm') ? 'video/webm' : 'video/mp4' });
+      sv.onclick = () => shareFile(ready);
+      const del = document.createElement('button'); del.className = 'sec'; del.textContent = 'Удалить';
+      del.onclick = async () => { if (!confirm('Удалить ' + it.name + '? Сначала сохраните в Фото.')) return; await root.removeEntry(it.name); renderSaved(); };
+      row.append(label, sv, del); ui.saved.appendChild(row);
+    }
+    if (!items.length) { const n = document.createElement('div'); n.className = 'note'; n.textContent = 'Пусто.'; ui.saved.appendChild(n); }
+  }
+
+  // ---------- главная кнопка ----------
+  let prepared = false;
+  ui.main.onclick = async () => {
+    if (!prepared) {
+      ui.main.disabled = true;
+      try {
+        await ensureAudio();            // в нажатии — иначе iOS не даст звук
+        await openStream();
+        const devs = await listMics();
+        const lav = pickLav(devs);
+        const cur = stream.getAudioTracks()[0].getSettings().deviceId;
+        if (lav && lav.deviceId !== cur) { log('переключаю на', lav.label); await openStream(lav.deviceId); await listMics(); }
+        prepared = true;
+        ui.opts.style.display = 'flex';
+        ui.main.textContent = 'Начать запись'; ui.main.className = '';
+        ui.hint.textContent = 'Проверьте: зелёная точка у микрофона и полоска двигается, когда говорите в петличку.';
+        setAgent(ui.agentOn.checked ? 'ждёт записи' : 'выключен', '');
+      } catch (e) {
+        log('доступ', e.name, e.message);
+        alert('Нет доступа к камере или микрофону: ' + e.message + '\nНастройки → Safari → Камера и Микрофон → «Разрешить».');
+      }
+      ui.main.disabled = false;
+      return;
+    }
+    if (recorder) stopRec(); else startRec();
+  };
+  ui.agentOn.onchange = () => setAgent(ui.agentOn.checked ? 'ждёт записи' : 'выключен', '');
+
+  navigator.mediaDevices && navigator.mediaDevices.addEventListener && navigator.mediaDevices.addEventListener('devicechange', async () => {
+    log('устройства изменились');
+    if (prepared) { await listMics(); showMic(); }
+  });
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState === 'visible') {
+      if (ctx && ctx.state !== 'running') { try { await ctx.resume(); } catch {} }
+      if (wakeLock === null && recorder) { try { wakeLock = await navigator.wakeLock.request('screen'); } catch {} }
+    } else if (recorder) log('страница свёрнута во время записи');
+  });
+
+  // записи, оставшиеся с прошлого раза
+  function showDone(withLast) {
+    for (const el of [ui.playback, ui.doneInfo, ui.shareBtn, ui.shareBtn.nextElementSibling]) el.style.display = withLast ? '' : 'none';
+    ui.done.querySelector('h2').textContent = withLast ? 'Запись готова' : 'Записи';
+    ui.againBtn.textContent = withLast ? 'Новая запись' : 'Назад';
+    ui.done.style.display = 'flex';
+  }
+  ui.savedBtn = $('savedBtn');
+  ui.savedBtn.onclick = async () => { if (recorder) return; await renderSaved(); showDone(false); };
+  (async () => {
+    try {
+      const root = await navigator.storage.getDirectory();
+      for await (const [name] of root.entries()) if (/^rec-/.test(name)) { ui.savedBtn.style.display = ''; break; }
+    } catch {}
+  })();
+  // пароль
+  const lock = $('lock'), passIn = $('pass'), passMsg = $('passMsg'), passBtn = $('passBtn');
+  lock.onsubmit = async (e) => {
+    e.preventDefault();
+    passBtn.disabled = true; passMsg.textContent = 'Проверяю…';
+    try { await unlock(passIn.value.trim()); store.set('recpass', passIn.value.trim()); lock.style.display = 'none'; }
+    catch { passMsg.textContent = 'Неверный пароль.'; }
+    passBtn.disabled = false;
+  };
+  (async () => {
+    const saved = store.get('recpass');
+    if (saved) { try { await unlock(saved); return; } catch {} }
+    lock.style.display = 'flex';
+  })();
+
+  if (!window.MediaRecorder) ui.hint.textContent = 'Этот браузер не умеет записывать видео. Откройте страницу в Safari.';
+})();
+</script>
+</body>
+</html>
