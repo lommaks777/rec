@@ -104,7 +104,8 @@
   <video id="playback" playsinline controls></video>
   <div class="note" id="doneInfo"></div>
   <button id="shareBtn" type="button" style="background:var(--accent)">Сохранить в Фото</button>
-  <div class="note">Откроется меню «Поделиться» — выберите «Сохранить видео».</div>
+  <div class="note">Откроется меню «Поделиться» — выберите «Сохранить видео» или «Сохранить в Файлы». Длинная запись готовится к отправке до пары минут — подождите.</div>
+  <button id="dlBtn" class="sec" type="button">В Файлы (если «Поделиться» не открылось)</button>
   <button id="againBtn" class="sec" type="button">Новая запись</button>
   <h2 style="margin-top:10px;font-size:16px">Записи на этом телефоне (внутри страницы)</h2>
   <div class="note">Остаются, даже если страница закрылась во время записи. После сохранения в Фото — удалите, чтобы не занимали место.</div>
@@ -134,7 +135,7 @@
     }
     throw new Error('bad');
   }
-  const VIDEO_BPS = 6_000_000;     // ~2,7 ГБ на 60 мин
+  const VIDEO_BPS = 3_500_000;     // ~1,6 ГБ на 60 мин (14.12: 6 Мбит/с — 50 мин ≈ 2,2 ГБ, «Поделиться» не справился)
   const AUDIO_BPS = 160_000;
 
   const $ = (id) => document.getElementById(id);
@@ -559,13 +560,25 @@
     const data = { files: [file] };
     if (navigator.canShare && navigator.canShare(data)) {
       try { await navigator.share(data); return; }
-      catch (e) { if (e.name === 'AbortError') return; log('поделиться не вышло', e.name, e.message); }
+      catch (e) {
+        if (e.name === 'AbortError') return;
+        log('поделиться не вышло', e.name, e.message);
+        alert('Меню «Поделиться» не открылось (' + e.name + '). Нажмите «В Файлы» — запись скачается в приложение Файлы.');
+        return;
+      }
     }
+    downloadFile(file);
+  }
+
+  // 14.12: большой файл (≈2 ГБ) меню «Поделиться» не отдаёт — обычное скачивание: Safari кладёт его в Файлы → Загрузки
+  function downloadFile(file) {
+    log('скачиваю', file.name, (file.size / 1e6).toFixed(0) + ' МБ');
     const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
     document.body.appendChild(a); a.click(); a.remove();
   }
 
   ui.shareBtn.onclick = () => lastFile && shareFile(lastFile);
+  document.getElementById('dlBtn').onclick = () => lastFile && downloadFile(lastFile);
   ui.againBtn.onclick = () => { ui.done.style.display = 'none'; ui.playback.removeAttribute('src'); ui.playback.load(); ui.timer.textContent = '00:00'; ui.say.style.display = 'none'; };
 
   async function renderSaved() {
@@ -581,9 +594,11 @@
       const sv = document.createElement('button'); sv.style.background = 'var(--accent)'; sv.textContent = 'В Фото';
       const ready = new File([f], it.name, { type: it.name.endsWith('webm') ? 'video/webm' : 'video/mp4' });
       sv.onclick = () => shareFile(ready);
+      const dl = document.createElement('button'); dl.className = 'sec'; dl.textContent = 'В Файлы';
+      dl.onclick = () => downloadFile(ready);
       const del = document.createElement('button'); del.className = 'sec'; del.textContent = 'Удалить';
       del.onclick = async () => { if (!confirm('Удалить ' + it.name + '? Сначала сохраните в Фото.')) return; await root.removeEntry(it.name); renderSaved(); };
-      row.append(label, sv, del); ui.saved.appendChild(row);
+      row.append(label, sv, dl, del); ui.saved.appendChild(row);
     }
     if (!items.length) { const n = document.createElement('div'); n.className = 'note'; n.textContent = 'Пусто.'; ui.saved.appendChild(n); }
   }
@@ -629,7 +644,7 @@
 
   // записи, оставшиеся с прошлого раза
   function showDone(withLast) {
-    for (const el of [ui.playback, ui.doneInfo, ui.shareBtn, ui.shareBtn.nextElementSibling]) el.style.display = withLast ? '' : 'none';
+    for (const el of [ui.playback, ui.doneInfo, ui.shareBtn, ui.shareBtn.nextElementSibling, document.getElementById('dlBtn')]) el.style.display = withLast ? '' : 'none';
     ui.done.querySelector('h2').textContent = withLast ? 'Запись готова' : 'Записи';
     ui.againBtn.textContent = withLast ? 'Новая запись' : 'Назад';
     ui.done.style.display = 'flex';
