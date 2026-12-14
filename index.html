@@ -105,7 +105,8 @@
   <div class="note" id="doneInfo"></div>
   <button id="shareBtn" type="button" style="background:var(--accent)">Сохранить в Фото</button>
   <div class="note">Откроется меню «Поделиться» — выберите «Сохранить видео» или «Сохранить в Файлы». Длинная запись готовится к отправке до пары минут — подождите.</div>
-  <button id="dlBtn" class="sec" type="button">В Файлы (если «Поделиться» не открылось)</button>
+  <button id="dlBtn" class="sec" type="button">Частями в Файлы (если «Поделиться» не открылось)</button>
+  <div id="lastParts"></div>
   <button id="againBtn" class="sec" type="button">Новая запись</button>
   <h2 style="margin-top:10px;font-size:16px">Записи на этом телефоне (внутри страницы)</h2>
   <div class="note">Остаются, даже если страница закрылась во время записи. После сохранения в Фото — удалите, чтобы не занимали место.</div>
@@ -563,22 +564,45 @@
       catch (e) {
         if (e.name === 'AbortError') return;
         log('поделиться не вышло', e.name, e.message);
-        alert('Меню «Поделиться» не открылось (' + e.name + '). Нажмите «В Файлы» — запись скачается в приложение Файлы.');
+        alert('Меню «Поделиться» не открылось (' + e.name + '). Нажмите «Частями» — запись уйдёт кусками по 300 МБ.');
         return;
       }
     }
     downloadFile(file);
   }
 
-  // 14.12: большой файл (≈2 ГБ) меню «Поделиться» не отдаёт — обычное скачивание: Safari кладёт его в Файлы → Загрузки
+  // 14.12: большой файл (≈2 ГБ) iPhone не отдаёт ни через «Поделиться», ни скачиванием (белый экран). Отдаём кусками
+  // по PART байт: «<имя>.partKofN.mp4» → «Сохранить в Файлы» в папку сырья; фабрика склеит байты по порядку (blog_raw).
+  const PART = 300 * 1024 * 1024;
   function downloadFile(file) {
     log('скачиваю', file.name, (file.size / 1e6).toFixed(0) + ' МБ');
     const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
     document.body.appendChild(a); a.click(); a.remove();
   }
+  function renderParts(box, file) {
+    box.innerHTML = '';
+    const n = Math.max(1, Math.ceil(file.size / PART));
+    const base = file.name.replace(/\.[^.]+$/, ''), ext = (file.name.match(/\.[^.]+$/) || ['.mp4'])[0];
+    const pad = (x) => String(x).padStart(String(n).length < 2 ? 2 : String(n).length, '0');
+    const note = document.createElement('div'); note.className = 'note';
+    note.textContent = 'Нажимайте по очереди: «Поделиться» → «Сохранить в Файлы» → папка сырья (Файлы запомнят папку). '
+      + 'Все ' + n + ' частей должны оказаться в одной папке — фабрика склеит их сама.';
+    box.appendChild(note);
+    for (let i = 1; i <= n; i++) {
+      const part = new File([file.slice((i - 1) * PART, i * PART)], base + '.part' + pad(i) + 'of' + pad(n) + ext,
+                            { type: 'video/mp4' });
+      const b = document.createElement('button'); b.className = 'sec';
+      b.textContent = 'Часть ' + i + ' из ' + n + ' · ' + (part.size / 1e6).toFixed(0) + ' МБ';
+      b.onclick = async () => {
+        try { await navigator.share({ files: [part] }); b.textContent = '✓ ' + b.textContent.replace(/^✓ /, ''); log('часть', i, 'отдана'); }
+        catch (e) { if (e.name !== 'AbortError') { log('часть', i, e.name, e.message); alert('Часть ' + i + ': ' + e.name); } }
+      };
+      box.appendChild(b);
+    }
+  }
 
   ui.shareBtn.onclick = () => lastFile && shareFile(lastFile);
-  document.getElementById('dlBtn').onclick = () => lastFile && downloadFile(lastFile);
+  document.getElementById('dlBtn').onclick = () => lastFile && renderParts(document.getElementById('lastParts'), lastFile);
   ui.againBtn.onclick = () => { ui.done.style.display = 'none'; ui.playback.removeAttribute('src'); ui.playback.load(); ui.timer.textContent = '00:00'; ui.say.style.display = 'none'; };
 
   async function renderSaved() {
@@ -594,11 +618,12 @@
       const sv = document.createElement('button'); sv.style.background = 'var(--accent)'; sv.textContent = 'В Фото';
       const ready = new File([f], it.name, { type: it.name.endsWith('webm') ? 'video/webm' : 'video/mp4' });
       sv.onclick = () => shareFile(ready);
-      const dl = document.createElement('button'); dl.className = 'sec'; dl.textContent = 'В Файлы';
-      dl.onclick = () => downloadFile(ready);
+      const dl = document.createElement('button'); dl.className = 'sec'; dl.textContent = 'Частями';
+      const parts = document.createElement('div');
+      dl.onclick = () => renderParts(parts, ready);
       const del = document.createElement('button'); del.className = 'sec'; del.textContent = 'Удалить';
       del.onclick = async () => { if (!confirm('Удалить ' + it.name + '? Сначала сохраните в Фото.')) return; await root.removeEntry(it.name); renderSaved(); };
-      row.append(label, sv, dl, del); ui.saved.appendChild(row);
+      row.append(label, sv, dl, del); ui.saved.appendChild(row); ui.saved.appendChild(parts);
     }
     if (!items.length) { const n = document.createElement('div'); n.className = 'note'; n.textContent = 'Пусто.'; ui.saved.appendChild(n); }
   }
