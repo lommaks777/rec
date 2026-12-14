@@ -116,7 +116,7 @@
   'use strict';
   // ID агентов зашифрованы паролями (PBKDF2 + AES-GCM): у владельца и у каждого клиента автопилота свой пароль —
   // он открывает своего интервьюера. Добавить/сменить — set-password.mjs рядом (k — хэш метки, не имя).
-  const AGENTS_ENC = [{"k":"owner","salt":"+2Gyzt8cVRggd9mn3mS/3w==","iv":"uz+rBW7ar0a2CQ7W","ct":"VLm0qbLksANO3cgWhYaHV3VeZ00r5sMEDtK98qazQ+NT51RmtgQTi5qaC8Iq/mwXhQ8="}];
+  const AGENTS_ENC = [{"k":"owner","salt":"+2Gyzt8cVRggd9mn3mS/3w==","iv":"uz+rBW7ar0a2CQ7W","ct":"VLm0qbLksANO3cgWhYaHV3VeZ00r5sMEDtK98qazQ+NT51RmtgQTi5qaC8Iq/mwXhQ8="},{"k":"4325223d96b6","salt":"hPybpVwa+HAIScJtY36GzA==","iv":"TE38Qn8aiKFjc+tR","ct":"9RHioTNUKZsav30sKKmIfUKbOgqb3NjoVyJtYWTKDU2yltojB06XVEKNnmr9kVpf2DA="}];
   let WS_URL = '';
   const b64d = (s) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
   async function tryOne(enc, pass) {
