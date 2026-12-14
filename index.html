@@ -149,11 +149,15 @@
   };
 
   // ---------- журнал ----------
-  const logLines = [];
+  // 14.12: журнал переживает перезагрузку (localStorage) — после неудачной записи можно увидеть, что случилось
+  let logLines = [];
+  try { logLines = JSON.parse(localStorage.getItem('reclog') || '[]').slice(-300); } catch {}
+  if (logLines.length) logLines.push('—— прошлый запуск выше ——');
   function log(...a) {
-    const s = new Date().toTimeString().slice(0, 8) + ' ' + a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ');
-    logLines.push(s); if (logLines.length > 200) logLines.shift();
+    const s = new Date().toLocaleString('ru-RU').slice(0, 17) + ' ' + a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ');
+    logLines.push(s); if (logLines.length > 400) logLines.shift();
     ui.log.textContent = logLines.join('\n'); ui.log.scrollTop = 1e9;
+    try { localStorage.setItem('reclog', JSON.stringify(logLines)); } catch {}
     console.log(s);
   }
   ui.logBtn.onclick = () => { ui.log.style.display = ui.log.style.display === 'block' ? 'none' : 'block'; };
@@ -200,6 +204,10 @@
     log('микрофон', at.label, JSON.stringify(at.getSettings()));
     at.onended = () => { log('микрофон отключился'); showMic(); };
     at.onmute = () => log('микрофон: mute (iOS забрал звук)');
+    // 14.12: у Алёны видео шло несколько секунд, дальше 50 мин только звук — iOS отключил камеру, страница молчала
+    vt.onmute = () => { log('КАМЕРА: mute (iOS остановил картинку)'); camAlarm(true); };
+    vt.onunmute = () => { log('камера: снова идёт'); camAlarm(false); };
+    vt.onended = () => { log('КАМЕРА: отключилась'); camAlarm(true); };
     at.onunmute = () => log('микрофон: unmute');
     showMic();
     connectMicToAudio();
@@ -529,9 +537,39 @@
     try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) { log('экран может погаснуть:', e.message || e); }
 
     if (ui.agentOn.checked) startAgent(); else setAgent('выключен', '');
+    watchFrames();
+  }
+
+  // Камера могла замереть без события mute: раз в 2 с сверяем время кадра превью; 6 с без нового кадра — тревога
+  function watchFrames() {
+    const v = ui.preview; let last = -1, still = 0, warned = false;
+    const tick = () => {
+      if (!recorder) { camAlarm(false); return; }
+      const t = v.currentTime;
+      still = t === last ? still + 2 : 0; last = t;
+      if (still >= 6 && !warned) { warned = true; log('КАМЕРА: кадры не идут ' + still + ' с'); camAlarm(true); }
+      if (still === 0 && warned) { warned = false; log('камера: кадры снова идут'); camAlarm(false); }
+      setTimeout(tick, 2000);
+    };
+    setTimeout(tick, 2000);
+  }
+
+  function camAlarm(on) {
+    let el = document.getElementById('camAlarm');
+    if (!el) {
+      el = document.createElement('div'); el.id = 'camAlarm';
+      el.style.cssText = 'position:fixed;left:12px;right:12px;top:40%;z-index:20;background:#c00;color:#fff;font-size:20px;'
+        + 'padding:18px;border-radius:14px;text-align:center;display:none';
+      el.textContent = 'Камера остановилась — видео не пишется! Нажмите «Стоп» и начните запись заново. '
+        + 'Не блокируйте экран и не переключайтесь в другие приложения.';
+      document.body.appendChild(el);
+    }
+    el.style.display = on && recorder ? 'block' : 'none';
+    if (on && recorder && navigator.vibrate) navigator.vibrate([300, 200, 300]);
   }
 
   function stopRec() {
+    camAlarm(false);
     if (!recorder) return;
     stopAgent();
     try { recorder.stop(); } catch (e) { log(e.message); finishRec(); }
